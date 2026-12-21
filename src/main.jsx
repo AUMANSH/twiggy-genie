@@ -180,7 +180,7 @@ function App(){
  {notice&&<div className="notice" role="status">{notice}<button aria-label="Dismiss" className="icon" onClick={()=>setNotice('')}><X size={15}/></button></div>}
  <form className="composer" onSubmit={e=>{e.preventDefault();send(input.trim())}}>
  <Sparkles className="magic" size={22}/>
- <input ref={composer} aria-label="Message Genie" maxLength={800} value={input} onChange={e=>setInput(e.target.value)} placeholder={listening?'Listening…':'Ask Genie for anything you’re craving...'}/>
+ <input ref={composer} aria-label="Message Genie" maxLength={800} value={input} onChange={e=>setInput(e.target.value)} placeholder={listening?'Listening…':window.innerWidth<600?'What would you like?':'Ask Genie for anything you’re craving...'}/>
  <button type="button" className={'icon mic '+(listening?'on':'')} onClick={listen} aria-label={listening?'Stop listening':'Use microphone'} disabled={busy}><Mic size={21}/></button>
  <button className="send" aria-label="Send message" disabled={busy||!input.trim()}>{busy?<LoaderCircle className="spin"/>:<ArrowUp size={23} strokeWidth={2.25}/>}</button>
  </form>

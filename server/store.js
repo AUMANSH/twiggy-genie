@@ -23,18 +23,21 @@ const changed=()=>new Problem('Your cart or account changed in another session. 
 // One versioned aggregate per account. Never retry a payment or reapply a cart delta.
 async function read(key){
  if(cloud){
- const file=await get('users/'+key+'.json',{access:'private',useCache:false})
+ // Use the origin representation. A compressed response can have a weak
+ // ETag that cannot satisfy the next conditional write.
+ const file=await get('users/'+key+'.json',{access:'private',useCache:false,headers:{'accept-encoding':'identity'}})
  if(!file)return null
+ if(!file.blob.etag)throw changed()
  return {key,user:await new Response(file.stream).json(),version:file.blob.etag}
  }
  const row=local().prepare('SELECT data,version FROM users WHERE id=?').get(key)
  return row?{key,user:JSON.parse(row.data),version:row.version}:null
 }
 export async function save({key,user,version}){
- const data=JSON.stringify(user)
+ const data=JSON.stringify({...user,revision:random()})
  if(cloud){
  try{
- await put('users/'+key+'.json',data,{access:'private',contentType:'application/json',addRandomSuffix:false,
+ await put('users/'+key+'.json',data,{access:'private',contentType:'application/octet-stream',addRandomSuffix:false,
  ...(version?{allowOverwrite:true,ifMatch:version}:{}),...(!user.email?{ttlDays:30}:{})})
  }catch(e){
  if(e instanceof BlobPreconditionFailedError||/already exists/i.test(e.message))throw changed()
