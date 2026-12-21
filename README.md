@@ -167,8 +167,4 @@ Vercel builds the linked public repository from `main`. The [production domain](
 
 To deploy another copy, import the repo into Vercel, use Node 24 with the Vite preset, connect a **private** Vercel Blob store to Production, and deploy. A local SQLite file cannot persist between serverless invocations. Registered accounts have no application-set deletion timer. Guest and eval records in cloud storage expire 30 days after their last write. Session expiry and anonymous-data retention are independent of the public URL.
 
-## AI usage log
 
-- Codex assisted with the application design, Node and React implementation, schema and guardrail design, tests, debugging, deployment and documentation.
-- The built-in image generator created the illustrative [food photography](docs/photography.md) and [Genie and shopping bag](docs/mascot.md). These files contain the prompts. The SVG logo and layout are authored in code.
-- The supplied [dataset](data/README.md) provides restaurant and dish facts. The sample intents are test fixtures only. The deployed app uses [node-llama-cpp](https://node-llama-cpp.withcat.ai/guide/grammar) to run the Q4_K_M model beside the official MCP SDK client. The model sees a bounded customer message and eligible menu fields. It has no access to restaurant descriptions, auth tokens or checkout tools. The server sends no chat to an external model API.
