@@ -418,7 +418,11 @@ function App() {
         update();
       });
     } catch (e) {
-      turn.text = e.message;
+      turn.thinking = null;
+      turn.text =
+        e instanceof TypeError
+          ? "Connection interrupted. Check your cart and order history before trying again."
+          : e.message;
       update();
       try {
         setState(await request("me"));

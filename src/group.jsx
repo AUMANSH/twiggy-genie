@@ -26,7 +26,6 @@ export function Group({ state, setState, link, close, preferences, review }) {
   const invite = link || state.group?.invite;
   const url = location.origin + "/#group=" + invite;
   const isHost = invite === state.group?.invite && !!invite;
-  const chosen = restaurants.find((r) => r.id === selected);
   const count = view?.items.reduce((n, i) => n + i.quantity, 0) ?? 0;
   const lower = query.trim().toLowerCase();
   useEffect(() => {
@@ -118,6 +117,10 @@ export function Group({ state, setState, link, close, preferences, review }) {
   }
   const visible =
     view?.menu.filter((d) => d.name.toLowerCase().includes(lower)) || [];
+  const matches = restaurants.filter((r) =>
+    (r.name + " " + r.cuisine).toLowerCase().includes(lower),
+  );
+  const chosen = matches.find((r) => r.id === selected);
   return (
     <dialog
       ref={dialog}
@@ -159,39 +162,37 @@ export function Group({ state, setState, link, close, preferences, review }) {
               />
             </label>
             <div className="group-options">
-              {restaurants
-                .filter((r) =>
-                  (r.name + " " + r.cuisine).toLowerCase().includes(lower),
-                )
-                .map((r) => (
-                  <button
-                    className="group-row"
-                    key={r.id}
-                    aria-pressed={r.id === selected}
-                    onClick={() => select(r.id)}
-                  >
-                    <span>
-                      <b>{r.name}</b>
-                      <small>
-                        {r.cuisine} · from {rupees(r.min_price)}
-                      </small>
-                    </span>
-                    <span>
-                      <Star size={14} />
-                      {r.rating}
-                      {r.id === selected ? (
-                        <Check size={18} />
-                      ) : (
-                        <ChevronRight size={16} />
-                      )}
-                    </span>
-                  </button>
-                ))}
-              {!restaurants.length && !error && (
+              {matches.map((r) => (
+                <button
+                  className="group-row"
+                  key={r.id}
+                  aria-pressed={r.id === selected}
+                  onClick={() => select(r.id)}
+                >
+                  <span>
+                    <b>{r.name}</b>
+                    <small>
+                      {r.cuisine} · from {rupees(r.min_price)}
+                    </small>
+                  </span>
+                  <span>
+                    <Star size={14} />
+                    {r.rating}
+                    {r.id === selected ? (
+                      <Check size={18} />
+                    ) : (
+                      <ChevronRight size={16} />
+                    )}
+                  </span>
+                </button>
+              ))}
+              {!matches.length && !error && (
                 <p>
-                  {loaded
-                    ? "No open restaurants match your preferences and budget."
-                    : "Looking for matching restaurants…"}
+                  {!loaded
+                    ? "Looking for matching restaurants…"
+                    : restaurants.length
+                      ? "No matches. Try another restaurant or cuisine."
+                      : "No open restaurants match your preferences and budget."}
                 </p>
               )}
             </div>

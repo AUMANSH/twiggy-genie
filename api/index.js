@@ -264,8 +264,18 @@ app.post("/api/chat", throttle, async (req, res) => {
     .parse(req.body);
   const emit = stream(res);
   const u = req.ctx.user;
-  const reply = await chat(u, message, emit);
-  await save(req.ctx);
+  // A cold CPU model can take several seconds to load. SSE comments keep
+  // idle proxies active without inventing tool calls or replaying a turn.
+  const heartbeat = setInterval(() => {
+    if (!res.destroyed) res.write(": waiting\n\n");
+  }, 5000);
+  let reply;
+  try {
+    reply = await chat(u, message, emit);
+    await save(req.ctx);
+  } finally {
+    clearInterval(heartbeat);
+  }
   for (const part of reply.text.match(/\S+\s*/g) || []) {
     if (res.destroyed) break;
     emit({ type: "text", text: part });

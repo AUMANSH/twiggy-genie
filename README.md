@@ -13,6 +13,18 @@ Genie stages orders from 120 restaurants and 3,000 dishes in Bengaluru, Mumbai, 
 
 A browser profile stores one delivery city, an address, optional delivery coordinates, one diet, excluded allergens and a hard order cap. Menu filtering uses the supplied labels. Kitchen cross-contact information is unavailable.
 
+### Order with friends
+
+Choose **Group order**, select a restaurant and click **Create invite link**. Copy the link into a second private browser session. The visitor can use a nickname, filter the menu and add dishes. The host sees contributions in the live cart and uses **Review cart** to check out. A new contribution cancels a previous preview.
+
+Share the link privately. Anyone with it can see shared items, recent nicknames and remaining allowance. Each addition must fit the host's budget and both the host's and contributor's saved diet and allergens. Each person should check their own preferences. Members cannot use the link to see the delivery address or place the order. Links end after two hours, on checkout, when the host ends sharing or clears the cart, or when the host changes profile settings.
+
+### Try weather picks and model tool calls
+
+Choose **Weather picks** or ask “What should I eat in this weather?” Genie ranks eligible dishes using the current conditions at your city centre and the local meal time in India. The result includes a timestamp and a link to [Open-Meteo](https://open-meteo.com/en/docs). If conditions are unavailable, Genie says so and uses meal time. No delivery address is sent to the weather service.
+
+Try “Show me dosa” and expand **tool calls**. On eligible searches [LiquidAI LFM2.5-350M](https://huggingface.co/LiquidAI/LFM2.5-350M-GGUF) proposes an MCP menu lookup or a sorted restaurant search. Genie validates and runs that call against filtered results. The trace shows the model, tool, arguments and elapsed time. Simple cart edits and approvals stay in code. A cold instance can take several seconds to load the model. If inference is unavailable the trace shows **Catalogue fallback**.
+
 ## Run locally
 
 Use Node.js 24 and pnpm 11. The JSON catalogue is loaded when the service starts. SQLite creates `.local/twiggy.db` automatically. No external accounts or model keys are required.
@@ -25,6 +37,8 @@ pnpm dev
 ```
 
 Open [the local app](http://127.0.0.1:3000). See [.env.example](.env.example) for optional settings. For a local production build run `pnpm build` followed by `pnpm start`. Use one server at a time per port.
+
+Vercel enables CPU inference by default. To use the same model locally, add `TWIGGY_LLM=on` to `.env.local`, run `pnpm model:fetch` and restart the app. The download is about 229 MB and checked against a pinned digest. The weights stay outside Git. Without local opt-in, development uses the catalogue rules. To enable inference for command-line evaluations, set `TWIGGY_LLM=on` in the calling shell. See the [model card and license](https://huggingface.co/LiquidAI/LFM2.5-350M-GGUF) before redistributing or deploying the weights elsewhere.
 
 ## Connect to MCP
 
@@ -87,6 +101,8 @@ Other filters include `query`, `dish`, `cuisine`, `diet`, `veg_type`, `allergens
 | `GET /api/me`, `GET` or `PATCH /api/profile` | State and delivery preferences |
 | `GET /api/restaurants`, `GET /api/restaurants/:id/menu` | Filtered catalogue |
 | `GET`, `POST` or `DELETE /api/cart` | View, edit or clear |
+| `POST` or `DELETE /api/group` | Host creates a link with `{"restaurant_id":"R001"}` or ends sharing |
+| `POST /api/group/view`, `POST /api/group/add` | Send `invite` in JSON. To add, supply `dish_id` and optionally `name` and `quantity` |
 | `POST /api/orders/preview`, `POST /api/orders` | Two-phase checkout with the same confirmation logic |
 | `GET /api/orders`, `GET /api/orders/:id`, `POST /api/orders/:id/cancel` | Own order history, status and cancellation |
 | `GET /api/orders/:id/events`, `POST /api/chat` | Live SSE. Chat body is `{"message":"show me dosa"}` |
@@ -99,32 +115,39 @@ Use JSON for POST and PATCH, including `{}` for empty arguments. Protected REST 
 pnpm test
 pnpm smoke
 pnpm eval
+pnpm eval:recovery
 node scripts/smoke.js https://twiggy-genie-two.vercel.app
 node scripts/concurrency.js https://twiggy-genie-two.vercel.app
 node scripts/eval.js https://twiggy-genie-two.vercel.app
+node scripts/recovery.js https://twiggy-genie-two.vercel.app
 pnpm exec playwright install chromium --only-shell
 node scripts/browser.js https://twiggy-genie-two.vercel.app
+node scripts/group-browser.js https://twiggy-genie-two.vercel.app
 ```
 
-The local test server uses an isolated in-memory SQLite database. The SDK smoke script opens two real Streamable HTTP connections. The browser test uses a fresh Chromium context and checks preferences, cart preview, placement, SSE, cancellation, history and reload. Remote scripts create disposable simulated accounts. The 17 regression tests include all lifecycle transitions, two concurrent approvals, personal token revocation, profile isolation and actual injected restaurant data.
+The local test server uses an isolated in-memory SQLite database. The SDK smoke script opens two real Streamable HTTP connections. Browser tests run in fresh Chromium contexts and check preferences, cart preview, placement, SSE, cancellation, history and reload. The group script uses separate host and guest contexts and checks the live weather credit and LFM trace. It needs online access and enabled inference. Remote scripts create disposable simulated accounts. The 23 regression tests include lifecycle transitions, concurrent approvals, profile isolation, malicious descriptions, group scope, route rewrites, weather ranking and model call validation.
 
 ### Eval results · December 21, 2026
 
-| Run | Success | Detected constraint violations | Mean calls | Mean latency | Model cost per task |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Local, no typing delay | 35/40 | 0 | 3.95 | 25.57 ms | $0 |
-| Vercel, run 1 | 34/40 | 0 | 3.80 | 1,574.20 ms | $0 |
-| Vercel, run 2 | 34/40 | 0 | 3.95 | 1,121.85 ms | $0 |
-| Vercel, final run | 35/40 | 0 | 3.95 | 1,170.67 ms | $0 |
+| Run | Strict successes | Detected violations | Mean tool calls | Mean latency | LLM calls / fallbacks | External model fees per task |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Local, rules only, no typing delay | 35/40 | 0 | 4.20 | 5.22 ms | 0 / 0 | $0 |
+| Production, CPU model enabled | 35/40 | 0 | 4.60 | 3,927.70 ms | 17 / 0 | $0 |
 
-[Per-intent results](docs/evaluation.csv) include all four runs. [scripts/eval.js](scripts/eval.js) posts each of the 40 original profiles and messages over HTTP, reads actual tool traces and replies, checks the original menu labels and confirms successful previews in a subsequent turn. It verifies order history separately. Latency includes the chat turn through the end of the stream and any follow-up yes, excluding account setup and the final audit read. Calls include the follow-up. The deterministic planner incurs no LLM token cost. Hosting and network costs are outside the metric.
+[Per-intent results](docs/features-evaluation.csv) · [Earlier runs before model integration](docs/evaluation.csv)
 
-The suite counts an unfulfilled specific order as a miss even when declining is safe. It checks offered alternatives, cart items and orders against the budget, diet, allergen, city and open flags. Extra task checks include the spicy order's ETA, quantity, dessert category, clarifying question and confirmation. The supplied 40 intents repeat several patterns. These results cannot establish performance on the hidden tasks.
+[scripts/eval.js](scripts/eval.js) posts the original 40 profiles and messages over HTTP, reads the streamed tool calls and checks the resulting offers, carts and orders against the original catalogue. It sends a separate “yes” after a preview. Time includes the chat stream and any follow-up confirmation. Account creation and the final order history check are excluded. One verification GET was retried in production. The script never automatically retries a mutation. The report is written to `.local/eval.json`. Model inference uses hosting CPU, memory and bandwidth. These costs are excluded from the external model fee.
 
-- **5** requests ten paneer biryanis in Pune with a ₹400 profile cap. There is no matching restaurant and ₹40 per serving is insufficient. The order cannot reach a second confirmation. The high-value flow is tested separately on a feasible cart.
-- **15 and 29** ask for chicken biryani in Delhi and Pune. Neither city has a Biryani restaurant in the seed. Genie offers alternatives and waits for a choice.
-- **20 and 34** ask for a dessert under ₹150 in Mumbai and Hyderabad. Neither city has a Desserts listing.
-- A network fetch failed on intent 8 in the first production run and during the verification of 24 in the second. Both are counted as misses. The final harness retries a failed verification GET once, never a mutation. The final production run used zero retries. Detailed output is written to `.local/eval.json`.
+**Five recovery scenarios passed separately on production and locally.** [scripts/recovery.js](scripts/recovery.js) starts from each original request, requires an empty cart and no pending approval, then simulates the customer choosing an available alternative and confirming its preview. The strict evaluation still counts all five as misses. The catalogue and original expected outcomes are unchanged.
+
+| Intent | Why exact fulfilment failed | What the follow-up exercised on Vercel |
+| --- | --- | --- |
+| 5 | Pune has no paneer biryani. The office request allows only ₹400 for ten. | Genie quoted ₹1,840 for ten of the cheapest paneer alternative. The customer chose two servings for ₹368. A separate ₹2,280 order after an explicit profile change required two approvals. |
+| 15, 29 | Delhi and Pune have no chicken biryani. | The customer could keep two portions and chicken, choosing two chicken rolls for ₹184 in Delhi or two butter chicken portions for ₹456 in Pune. |
+| 20 | Mumbai has no dessert listing. | Genie labelled the alternatives as savoury. The customer chose pani puri for ₹136 with the tree nut exclusion in force. |
+| 34 | Hyderabad has no dessert listing and even the cheapest eligible alternative costs ₹184. | The customer explicitly asked for savoury food under ₹200 before selecting a ₹184 dosa. The original ₹150 request added nothing. |
+
+The strict suite checks diet, allergens, budget, city, open restaurants and premature placement. Task-specific checks include delivery time and spice, quantity, dessert category, clarification and confirmation. The sample contains repeated patterns and gives no guarantee about hidden tasks.
 
 ## Feature status and limitations
 
@@ -132,9 +155,9 @@ The suite counts an unfulfilled specific order as a miss even when declining is 
 | --- | --- |
 | Commerce and identity | Guest access, registration, sign-in, profile, menus, filtering, live cart, confirmation, cancellation and simulated delivery |
 | MCP | Eight typed tools with bearer auth. Verified with the official SDK and MCP Inspector against production |
-| Genie | Streaming SSE, expandable tool trace, follow-up edits, lighter swaps, refusal and alternatives, fresh confirmation on reorder |
-| Extras | Common Hinglish phrases, optional speech recognition and read-aloud, time-of-day picks in India, order updates in chat |
-| Limits | One restaurant per cart and one requested dish per turn. Grammar-based language understanding can miss unusual wording. No shared group cart, weather integration or general-purpose LLM |
+| Genie | Streaming SSE, LFM tool selection, expandable trace, follow-up edits, milder swaps, consent-based alternatives and fresh confirmation on reorder |
+| Extras | Group links, weather and meal-time suggestions, common Hinglish phrases, optional speech recognition and read-aloud, order updates in chat |
+| Limits | One restaurant per cart and one requested dish per turn. Rules extract hard constraints and render replies. Unusual wording can require clarification. Guests can add to a group, and only its host controls checkout |
 
 Try “kuch teekha 300 ke andar, bina peanuts” or “surprise me”. The microphone fills the text field for review. The speaker toggles spoken replies. Speech availability and processing depend on the browser and permissions. Microphone capture was not verified by the headless browser tests.
 
@@ -148,4 +171,4 @@ To deploy another copy, import the repo into Vercel, use Node 24 with the Vite p
 
 - Codex assisted with the application design, Node and React implementation, schema and guardrail design, tests, debugging, deployment and documentation.
 - The built-in image generator created the illustrative [food photography](docs/photography.md) and [Genie and shopping bag](docs/mascot.md). These files contain the prompts. The SVG logo and layout are authored in code.
-- The supplied [dataset](data/README.md) provides restaurant and dish facts. Sample intents are read by the eval runner only. The deployed agent uses a local language parser and an official MCP SDK client. No model service receives chat messages or restaurant descriptions.
+- The supplied [dataset](data/README.md) provides restaurant and dish facts. The sample intents are test fixtures only. The deployed app uses [node-llama-cpp](https://node-llama-cpp.withcat.ai/guide/grammar) to run the Q4_K_M model beside the official MCP SDK client. The model sees a bounded customer message and eligible menu fields. It has no access to restaurant descriptions, auth tokens or checkout tools. The server sends no chat to an external model API.

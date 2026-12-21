@@ -57,6 +57,7 @@ export function api(url) {
       ? raw
           .trim()
           .split(/\r?\n\r?\n/)
+          .filter((line) => line.startsWith("data:"))
           .map((line) => JSON.parse(line.replace(/^data:\s*/, "")))
       : JSON.parse(raw);
   }

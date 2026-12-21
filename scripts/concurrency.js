@@ -10,8 +10,11 @@ export async function simultaneous(base) {
       budget: 4000,
       allergens: ["peanut"],
     });
-    const preview = await turn(t, "Order 10 paneer butter masala");
+    // The cheapest matching dish is ₹184. Twelve units always cross ₹2,000.
+    const preview = await turn(t, "Order 12 paneer butter masala");
     assert.equal(preview.reply.kind, "preview");
+    assert.ok(preview.state.cart.total > 2000);
+    assert.equal(preview.state.cart.items[0].quantity, 12);
     const second = await turn(t, "yes");
     assert.equal(second.reply.kind, "reconfirm");
     assert.equal(second.state.orders.length, 0);

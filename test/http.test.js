@@ -109,7 +109,7 @@ test("multi-turn quantity, milder swap, decline and stale yes", async () => {
 test("an initial yes cannot place an order, a high cart needs two more", async () => {
   const t = await token({ budget: 15000 });
   assert.equal((await turn(t, "yes")).reply.kind, "clarify");
-  const ask = await turn(t, "Order 10 paneer butter masala");
+  const ask = await turn(t, "Order 12 paneer butter masala");
   assert.equal(ask.reply.kind, "preview");
   assert.ok(ask.state.cart.total > 2000);
   const next = await turn(t, "yes");

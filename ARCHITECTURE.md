@@ -4,9 +4,14 @@ A Node 24 service hosts the REST API, the MCP transport and Genie. Vite builds t
 
 ```mermaid
 flowchart TD
-    UI["React · chat, cart, preferences"] -->|cookie| API["Express /api"]
+    UI["React · chat, cart, groups, preferences"] -->|cookie| API["Express /api"]
     UI -->|POST /api/chat| Agent["Genie · intent parser and policy"]
+    Agent -->|filtered candidates| Model["LFM2.5-350M · CPU inference"]
+    Model -->|one validated read tool and arguments| Agent
+    Agent -->|city centre only| Weather["Open-Meteo · current conditions"]
     Agent -->|SDK client · InMemoryTransport| Tools["MCP server · eight Zod tools"]
+    API -->|invite + visitor session| Groups["Group access and menu intersection"]
+    Groups --> Commerce
     Ext["Inspector or remote assistant"] -->|Bearer · Streamable HTTP /mcp| Tools
     API --> Commerce["Commerce functions"]
     Tools --> Commerce
@@ -14,7 +19,7 @@ flowchart TD
     Commerce --> State["Versioned user record"]
     State --> Local["SQLite locally"]
     State --> Cloud["Private Vercel Blob in production"]
-    Agent -->|tool, text, done events| UI
+    Agent -->|model, tool, text, done events| UI
     Clock["Order clock"] -->|GET /api/orders/:id/events · SSE| UI
 ```
 
@@ -37,6 +42,8 @@ flowchart TD
 | Preview | Random ID, deadline, exact cart and profile snapshot, approval stage | One active preview per user. Edits and replacements invalidate it |
 | Order | Random order ID, immutable line and address snapshot, amount, placement time and cancellation flag | Stored under its owner. Read and cancel use only that owner's orders |
 | Conversation | Dietary restrictions, cap, ETA, offered IDs, quantities and pending Genie approval | No full transcript stored by the server. Messages reset on reload |
+| Shared cart | Host account, random invite, restaurant, two-hour deadline and ten recent contributions | The host's cart remains the only source of items and approvals |
+| Invite index | Hash of the invitation mapped to a private owner key | Every lookup also checks the current host record. Cloud index entries expire after one day |
 
 The local SQLite table contains one JSON aggregate per account with an integer version. A conditional update increments that version. In production the same aggregate lives at a private blob path. Uncached identity reads supply the current ETag. Writes use `ifMatch` and a fresh revision. New records are create-only. The user, cart, consumed preview and order are therefore written together. Two tabs cannot both commit against the same version. [Vercel Blob documentation](https://vercel.com/docs/vercel-blob/using-blob-sdk) describes the conditional-write behavior.
 
@@ -53,11 +60,31 @@ A remote client can call tools directly. The server can prove valid preview rede
 
 ## How Genie decides
 
-[language.js](server/language.js) normalizes English and common Hinglish phrases, parses a quantity, food, cuisine, diet, spice, allergens, rating, price and delivery target, and resolves named dishes from the catalogue. [genie.js](server/genie.js) applies the resulting constraints and uses MCP to read and modify the cart. The planner is deterministic. No model key, intent lookup table or free-form model output participates in checkout.
+[language.js](server/language.js) normalizes English and common Hinglish phrases, parses a quantity, food, cuisine, diet, spice, allergens, rating, price and delivery target, and resolves named dishes from the catalogue. [genie.js](server/genie.js) applies these constraints and uses MCP to read and modify the cart. Code controls confirmation, mutations and the text of the final response.
 
 - An underspecified request or a pronoun without a target yields one question. Browsing returns choices. Selecting an offer verifies the dish on the menu again.
-- A sufficiently specified order adds the best matching item, then previews it. A change such as “make it two” checks the full line total. Swaps validate the replacement before removing anything. “My usual” rechecks the latest non-cancelled order against the current profile. “Surprise me” ranks cuisines by Indian local time.
-- If exact fulfilment fails, Genie offers available alternatives under the same hard constraints, where possible. It leaves the cart unchanged until the user chooses. This parser has limited vocabulary and supports one requested dish per turn. Complex exclusions, mixed-language sentences, multiple simultaneous edits and unusual phrasing can require clarification.
+- A sufficiently specified order adds the matching item and previews it. A change such as “make it two” checks the full line total. Swaps validate the replacement before removing anything. “My usual” rechecks the latest non-cancelled order against the current profile.
+- [Recovery](server/recovery.js) first looks for the requested main ingredient at the same quantity. If no candidate fits, it can quote a minimum price and offer a smaller quantity. It labels a change of food category. The customer has to select an alternative and separately approve the preview. A quote never changes the budget. The parser handles one requested dish per turn and can miss unusual wording.
+
+### Model tool calling
+
+After a successful filtered search, [model.js](server/model.js) runs [LiquidAI LFM2.5-350M](https://huggingface.co/LiquidAI/LFM2.5-350M-GGUF) inside the Node process for eligible searches. The model receives up to 400 characters of the current request and ten rows containing a restaurant ID, cuisine, dish name, price, ETA and rating. Account fields and restaurant descriptions are excluded. Direct selections, named restaurants, swaps, empty results and checkout bypass inference.
+
+[Grammar-constrained decoding](https://node-llama-cpp.withcat.ai/guide/grammar) produces one JSON tool call. A second strict Zod check restricts this to `get_menu` for an eligible ID or `search_restaurants` sorted by price, ETA or rating. Genie merges the mandatory filters, calls the MCP tool and uses the result to choose the menu or rank candidates. The trace includes the proposal and the actual tool arguments. The model has no write tools, confirmation IDs or means of changing the cap.
+
+The pinned Q4_K_M weights are verified against a SHA-256 digest before use. A warm instance reuses its model and gives each request a separate context. A cold instance must fetch about 229 MB. Two CPU threads run one inference at a time with at most two more requests queued. A failed load, invalid output, timeout or busy queue results in a visible fallback to the original filtered catalogue. This trades startup latency and hosting resources for inference without an external chat provider.
+
+### Weather and meal time
+
+[weather.js](server/weather.js) requests temperature, precipitation and a weather code for the centre of the selected city from [Open-Meteo](https://open-meteo.com/en/docs). Readings older than two hours are rejected. A warm instance caches conditions for 15 minutes. Rain favours warm snacks, heat favours lighter dishes and cool conditions favour filling dishes. Weather and Indian meal time reorder only eligible results. On a failed lookup Genie tells the customer and uses meal time alone.
+
+## Group access
+
+[groups.js](server/groups.js) creates a 192-bit invitation in a URL fragment. The browser sends the invite in an authenticated JSON body. A guest account is sufficient. Someone with the link can view the restaurant, city, shared lines, remaining allowance and recent contribution names. The host's address, orders, credentials and approvals stay private. Nicknames are self-reported.
+
+An addition must fit the host's current restaurant, remaining budget, profile and active dietary, allergen and ETA limits. The visitor's saved diet and allergens further restrict what that visitor may add. Each request recomputes the menu and runs the commerce tool against the host record. The conditional write invalidates prior approvals together with the cart change. Another simultaneous edit can produce a conflict and must be reviewed before retrying. Participants see updates through polling. Only the host can approve the order.
+
+An old index entry cannot open a new cart. Checkout, a cleared cart, a profile change, manual revocation or the two-hour deadline ends access. The separate index can outlive the invite or an unsuccessful create. Access requires a live matching invite on the host as well.
 
 ## ETA and simulator
 
