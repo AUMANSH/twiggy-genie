@@ -1,3 +1,6 @@
+import { cityWeather, rankWeather } from "./weather.js";
+import { modelCall } from "./model.js";
+import { recover } from "./recovery.js";
 import { withTools } from "./mcp.js";
 import { Problem, clean, conflict } from "./catalogue.js";
 import { invalidate } from "./commerce.js";
@@ -252,7 +255,19 @@ export async function chat(u, message, emit) {
         p.t.match(/^(?:add|choose|order) (d\d{4})\b/)?.[1]?.toUpperCase() ||
         prev.offers?.[ordinal]?.id;
       const offer = u.context.offers?.find((o) => o.id === chosen);
-      if (!p.recognized && !p.swap && !chosen)
+      const weatherRequest =
+        /\b(weather|rainy|raining|monsoon|hot outside|cold outside|mausam|baarish|barish)\b/.test(
+          p.t,
+        );
+      const discovery =
+        !p.recognized &&
+        !p.swap &&
+        !chosen &&
+        p.t.split(" ").length >= 4 &&
+        /\b(food|dish|eat|craving|bite|snack|meal|something|restaurant|hungry|suggest|recommend|treat|wallet|wallet-friendly)\b/.test(
+          p.t,
+        );
+      if (!p.recognized && !p.swap && !chosen && !weatherRequest && !discovery)
         return ask(
           "What are you in the mood for, a spicy meal, something mild or a dessert?",
         );
@@ -287,76 +302,59 @@ export async function chat(u, message, emit) {
         return ask(
           "An existing item conflicts with this request. Which item should I remove?",
         );
-      const results = await call("search_restaurants", f);
-      const options = results.restaurants.filter(
-        (r) =>
-          (!p.restaurant || clean(r.name).includes(clean(p.restaurant))) &&
-          (!c.items.length ||
-            (p.swap && c.items.length === 1) ||
-            c.restaurant_id === r.id),
-      );
-      if (p.t.includes("surprise me") && options.length) {
-        const [label, preferred] = mealTime();
-        options.sort(
-          (a, b) =>
-            Number(preferred.includes(b.cuisine)) -
-            Number(preferred.includes(a.cuisine)),
-        );
-        return suggest(
+
+      const eligible = (r) =>
+        (!p.restaurant || clean(r.name).includes(clean(p.restaurant))) &&
+        (!c.items.length ||
+          (p.swap && c.items.length === 1) ||
+          c.restaurant_id === r.id);
+      const search = async (args) =>
+        (await call("search_restaurants", args)).restaurants.filter(eligible);
+      let options = await search(f);
+      if (!options.length) {
+        if (chosen)
+          return refuse(
+            "This selection is no longer available. Please search again.",
+          );
+        return recover(call, u, p, f, qty, left, context, suggest, refuse);
+      }
+      const menuArgs = ({ sort, ...filters }) => filters;
+      let menu;
+      // Only use model proposals against this turn's eligible rows. User-specified
+      // filters, delivery boundaries and spend limits always have precedence.
+      if (!chosen && !p.swap && !p.restaurant) {
+        const proposal = await modelCall(message, options, emit);
+        if (proposal?.name === "search_restaurants") {
+          const ranked = await search({ ...f, ...proposal.arguments });
+          if (
+            ranked.length &&
+            f.sort === "rating" &&
+            !/top rated|best rated|highest rat/.test(p.t)
+          )
+            options = ranked;
+        } else if (proposal?.name === "get_menu") {
+          menu = await call(proposal.name, {
+            ...menuArgs(f),
+            ...proposal.arguments,
+          });
+          const index = options.findIndex((r) => r.id === menu.restaurant.id);
+          if (index > 0 && f.sort === "rating")
+            options.unshift(...options.splice(index, 1));
+        }
+      }
+      if (weatherRequest || p.t.includes("surprise me")) {
+        const weather = await cityWeather(u.profile.city);
+        const { sorted, lead } = rankWeather(options, weather, mealTime());
+        const choice = suggest(
           u,
           context,
-          options,
+          sorted,
           qty,
-          "My picks for " + label + " in " + u.profile.city + ".",
+          u.profile.city + " · " + lead,
         );
+        return { ...choice, weather };
       }
-      const match = options[0];
-      if (!match) {
-        const what = p.restaurant || p.query || p.cuisine || "food";
-        const blocked = [...new Set([...u.profile.allergens, ...f.allergens])]
-          .join(", ")
-          .replaceAll("_", " ");
-        const reason = blocked ? " while avoiding " + blocked : "";
-        const lead =
-          "No match for “" +
-          what +
-          "” in " +
-          u.profile.city +
-          " within ₹" +
-          left +
-          " for " +
-          qty +
-          reason +
-          ".";
-        if (
-          !c.items.length &&
-          !p.restaurant &&
-          !chosen &&
-          (p.cuisine || p.query)
-        ) {
-          const { dish, cuisine, ...safe } = f;
-          const alternatives = (await call("search_restaurants", safe))
-            .restaurants;
-          if (alternatives.length)
-            return suggest(
-              u,
-              context,
-              alternatives.slice(0, 3),
-              qty,
-              lead + " These alternatives fit your limits.",
-              "refuse",
-            );
-        }
-        if (qty > 1)
-          return refuse(
-            lead +
-              " That allows ₹" +
-              max_price +
-              " per serving. Would you like fewer servings?",
-          );
-        return refuse(lead + " Would you like a different dish?");
-      }
-      if (p.browse && !chosen && !p.swap) {
+      if ((p.browse || discovery) && !chosen && !p.swap) {
         return suggest(
           u,
           context,
@@ -365,10 +363,12 @@ export async function chat(u, message, emit) {
           "Here are my picks in " + u.profile.city + ".",
         );
       }
-      const menu = await call("get_menu", {
-        restaurant_id: match.id,
-        ...Object.fromEntries(Object.entries(f).filter(([k]) => k !== "sort")),
-      });
+      const match = options[0];
+      if (menu?.restaurant.id !== match.id)
+        menu = await call("get_menu", {
+          restaurant_id: match.id,
+          ...menuArgs(f),
+        });
       const d = menu.dishes.find((d) => d.id === match.best_match.id);
       if (!d)
         return refuse(

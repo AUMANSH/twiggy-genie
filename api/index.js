@@ -232,7 +232,7 @@ app.get("/api/orders/:id/events", async (req, res) => {
   }
   res.end();
 });
-app.post("/api/chat", async (req, res) => {
+app.post("/api/chat", throttle, async (req, res) => {
   const { message } = z
     .strictObject({ message: z.string().trim().min(1).max(800) })
     .parse(req.body);
