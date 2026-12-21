@@ -10,6 +10,28 @@ before(async () => {
   ({ request, token, turn } = api(server.url));
 });
 after(() => server.close());
+test("rewritten restaurant and menu routes drop path metadata and validate filters", async () => {
+  const t = await token({});
+  const list = await request(
+    "restaurants?path=restaurants&veg=true&limit=1",
+    undefined,
+    t,
+  );
+  assert.equal(list.restaurants.length, 1);
+  const menu = await request(
+    "restaurants/R001/menu?path=restaurants%2FR001%2Fmenu&max_price=350",
+    undefined,
+    t,
+  );
+  assert.ok(menu.dishes.length && menu.dishes.every((d) => d.price <= 350));
+  await request(
+    "restaurants?path=restaurants&bogus=1",
+    undefined,
+    t,
+    "GET",
+    400,
+  );
+});
 const share = async (host) =>
   (await request("group", { restaurant_id: "R001" }, host)).group.invite;
 test("group links are additive, scoped, expiring and revocable", async () => {

@@ -193,9 +193,11 @@ function endpoint(name, params = (req) => req.body) {
     res.json(result);
   };
 }
-const filters = (req) =>
-  Object.fromEntries(
-    Object.entries(req.query).map(([k, v]) => [
+const filters = (req) => {
+  // Vercel's /api/:path* rewrite forwards the matched route as query metadata.
+  const { path, ...query } = req.query;
+  return Object.fromEntries(
+    Object.entries(query).map(([k, v]) => [
       k,
       k === "allergens"
         ? String(v).split(",")
@@ -206,6 +208,7 @@ const filters = (req) =>
             : v,
     ]),
   );
+};
 app.get("/api/restaurants", endpoint("search_restaurants", filters));
 app.get(
   "/api/restaurants/:id/menu",
