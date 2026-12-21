@@ -12,6 +12,9 @@
     "start": "node --env-file-if-exists=.env.local local.js --production",
     "test": "node --test test/*.test.js",
     "eval": "node scripts/eval.js",
+    "eval:recovery": "node scripts/recovery.js",
+    "test:group": "node scripts/group-browser.js",
+    "model:fetch": "node server/model.js",
     "smoke": "node scripts/smoke.js",
     "format": "prettier --write api server src scripts test local.js index.html package.json"
   },

@@ -77,12 +77,26 @@ try {
     let calls = 0,
       startTime,
       ms;
-    const row = { id: i.id, success: false, violations: [], cost_usd: 0 };
+    const row = {
+      id: i.id,
+      success: false,
+      violations: [],
+      cost_usd: 0,
+      model_calls: 0,
+      model_fallbacks: 0,
+    };
+    function track(result) {
+      calls += result.calls.length;
+      for (const model of result.models) {
+        if (model.ok) row.model_calls++;
+        else row.model_fallbacks++;
+      }
+    }
     try {
       const t = await token(i.profile);
       startTime = performance.now();
       const result = await turn(t, i.text);
-      calls += result.calls.length;
+      track(result);
       const { state, reply } = result;
       row.outcome = reply.kind;
       row.detail = reply.text;
@@ -101,7 +115,7 @@ try {
       let pass = task(i, reply, state);
       if (reply.kind === "preview") {
         const next = await turn(t, "yes");
-        calls += next.calls.length;
+        track(next);
         row.violations.push(...violations(next.state, i.profile, i.expect));
         if (state.cart.total > 2000) {
           if (next.state.orders.length)
@@ -149,6 +163,8 @@ const summary = {
   successes: results.filter((r) => r.success).length,
   violations: results.flatMap((r) => r.violations).length,
   mean_tool_calls: mean("calls"),
+  model_calls: results.reduce((n, r) => n + r.model_calls, 0),
+  model_fallbacks: results.reduce((n, r) => n + r.model_fallbacks, 0),
   mean_ms: mean("ms"),
   mean_model_cost_usd: mean("cost_usd"),
   verification_read_retries: retryCount(),

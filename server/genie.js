@@ -45,7 +45,11 @@ function suggest(u, context, options, qty, lead, kind = "suggest") {
     .slice(0, 4)
     .map((r) => ({ ...r.best_match, restaurant: r.name }));
   u.context = { ...context, offers, qty };
-  return reply(kind, lead + " Which one should I add?", { offers, qty });
+  const prompt =
+    offers.length === 1
+      ? " Select the dish below to add it."
+      : " Which one should I add?";
+  return reply(kind, lead + prompt, { offers, qty });
 }
 function constraints(previous, p, budget) {
   const cap = Math.min(budget, p.budget ?? Infinity, previous.cap ?? Infinity);
@@ -161,6 +165,7 @@ export async function chat(u, message, emit) {
         for (const d of c.items)
           await call("add_to_cart", { dish_id: d.id, operation: "remove" });
         u.context = {};
+        u.group = null;
         return reply("empty", "Your cart is empty. We can start fresh.");
       }
       const p = parse(message),

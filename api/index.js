@@ -20,6 +20,13 @@ import {
 } from "../server/store.js";
 import { handleMcp, errorInfo } from "../server/mcp.js";
 import { chat } from "../server/genie.js";
+import {
+  startGroup,
+  endGroup,
+  sharedView,
+  contribute,
+  hostInfo,
+} from "../server/groups.js";
 
 const app = express();
 export default app;
@@ -92,6 +99,7 @@ function state(u) {
   return {
     profile: u.profile,
     email: u.email ?? null,
+    group: hostInfo(u),
     cart: cart(u),
     orders: u.orders.slice(0, 30).map(statusOne),
     awaiting:
@@ -143,6 +151,20 @@ app.post("/api/auth/logout", async (req, res) => {
   res.json({ ok: true });
 });
 app.get("/api/me", (req, res) => res.json(state(req.ctx.user)));
+app.post("/api/group", throttle, async (req, res) => {
+  await startGroup(req.ctx, req.body);
+  res.json(state(req.ctx.user));
+});
+app.delete("/api/group", async (req, res) => {
+  await endGroup(req.ctx);
+  res.json(state(req.ctx.user));
+});
+app.post("/api/group/view", throttle, async (req, res) =>
+  res.json(await sharedView(req.ctx, req.body)),
+);
+app.post("/api/group/add", throttle, async (req, res) =>
+  res.json(await contribute(req.ctx, req.body)),
+);
 app.get("/api/profile", (req, res) => res.json(req.ctx.user.profile));
 app.patch("/api/profile", async (req, res) => {
   profileUpdate(
@@ -158,6 +180,7 @@ app.get("/api/orders", (req, res) =>
 app.delete("/api/cart", async (req, res) => {
   const u = req.ctx.user;
   u.lines = [];
+  u.group = null;
   u.context = {};
   invalidate(u);
   await save(req.ctx);

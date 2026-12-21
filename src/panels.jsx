@@ -13,6 +13,7 @@ import {
   ShoppingBag,
   SlidersHorizontal,
   Trash2,
+  UsersRound,
   Wallet,
   X,
 } from "lucide-react";
@@ -105,6 +106,22 @@ export function Cart({ state, open, send, busy, mobile, close }) {
             <X />
           </button>
         </div>
+        {state.group && (
+          <button className="sharing" onClick={() => open("group")}>
+            <UsersRound size={18} />
+            <span>
+              <b>{state.group.restaurant}</b>
+              <small>
+                {state.group.recent.length
+                  ? state.group.recent[0].by +
+                    " added " +
+                    state.group.recent[0].dish
+                  : "Share the link to invite friends"}
+              </small>
+            </span>
+            <ChevronRight size={17} />
+          </button>
+        )}
         {items.length ? (
           <div className="cart-list">
             <div className="between restaurant">

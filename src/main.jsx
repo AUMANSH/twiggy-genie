@@ -6,6 +6,8 @@ import {
   Check,
   ChevronDown,
   Clock3,
+  CloudSun,
+  UsersRound,
   History,
   LoaderCircle,
   MapPin,
@@ -25,10 +27,12 @@ import {
   X,
 } from "lucide-react";
 import { Cart, Art, Dialog, Photo, Tracking } from "./panels";
+import { Group } from "./group";
 import { active, request, rupees, streamChat } from "./client";
 import "@fontsource-variable/dm-sans";
 import "@fontsource-variable/manrope";
 import "./style.css";
+import "./group.css";
 
 const initial = {
   profile: {
@@ -100,15 +104,29 @@ const toolLabels = {
   cancel_order: "Cancellation",
   track_order: "Checked delivery",
 };
-function Trace({ calls }) {
+function Trace({ calls, model }) {
   if (!calls.length) return null;
   return (
     <details className="trace">
       <summary>
         <span className="live-dot" />
         {calls.length} tool call{calls.length > 1 ? "s" : ""}
+        {model && (
+          <span className="model-label">
+            {model.ok ? model.model : "Catalogue fallback"}
+          </span>
+        )}
         <ChevronDown size={14} />
       </summary>
+      {model && (
+        <div>
+          <b>{model.model}</b>{" "}
+          {model.ok
+            ? "called " + model.name + " · " + model.ms + " ms"
+            : "unavailable · used catalogue rules"}
+          {model.ok && <code>{JSON.stringify(model.args)}</code>}
+        </div>
+      )}
       {calls.map(({ name, detail, args, ms, ok }, i) => (
         <div key={i}>
           <div className="between">
@@ -134,7 +152,7 @@ function Conversation({ turns, busy, send, state }) {
   const last = turns.length - 1;
   return (
     <div className="messages" aria-live="polite">
-      {turns.map(({ question, calls, text, reply }, i) => {
+      {turns.map(({ question, calls, text, reply, model, thinking }, i) => {
         const order = state.orders.find(
           (o) => o.order_id === reply?.order?.order_id,
         );
@@ -147,11 +165,35 @@ function Conversation({ turns, busy, send, state }) {
                 <div className="name">
                   Genie <Sparkles size={14} />
                 </div>
-                <Trace calls={calls} />
+                <Trace calls={calls} model={model} />
                 {text ? (
                   <p>{text}</p>
                 ) : (
-                  <span className="thinking">Thinking…</span>
+                  <span className="thinking">
+                    {thinking
+                      ? "Matching dishes with " + thinking + "…"
+                      : "Thinking…"}
+                  </span>
+                )}
+                {reply?.weather && (
+                  <a
+                    className="weather-credit"
+                    href="https://open-meteo.com/"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    <CloudSun size={14} />
+                    Open-Meteo ·{" "}
+                    {new Date(reply.weather.observed_at).toLocaleTimeString(
+                      "en-IN",
+                      {
+                        timeZone: "Asia/Kolkata",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      },
+                    )}{" "}
+                    IST <ArrowUpRight size={12} />
+                  </a>
                 )}
                 {reply?.offers?.map((d) => (
                   <button
@@ -217,6 +259,9 @@ function Conversation({ turns, busy, send, state }) {
   );
 }
 function App() {
+  const [link, setLink] = useState(() =>
+    location.hash.startsWith("#group=") ? location.hash.slice(7) : "",
+  );
   const [state, setState] = useState(initial),
     [ready, setReady] = useState(false),
     [busy, setBusy] = useState(false);
@@ -244,6 +289,7 @@ function App() {
       .then((data) => {
         setState(data);
         setReady(true);
+        if (link) setPanel("group");
         if (data.cart.items.length)
           setNotice("Your cart is saved. Review it for a fresh confirmation.");
       })
@@ -254,7 +300,7 @@ function App() {
     .map((o) => o.order_id)
     .join(",");
   useEffect(() => {
-    if (!ready || busy || !state.email) return;
+    if (!ready || busy || (!state.email && !state.group)) return;
     let stopped = false;
     const sync = () =>
       request("me")
@@ -263,11 +309,34 @@ function App() {
         })
         .catch(report);
     window.addEventListener("focus", sync);
+    const timer = state.group
+      ? setInterval(() => {
+          if (!document.hidden) sync();
+        }, 6500)
+      : null;
     return () => {
       stopped = true;
+      clearInterval(timer);
       window.removeEventListener("focus", sync);
     };
-  }, [ready, busy, state.email]);
+  }, [ready, busy, state.email, state.group?.invite]);
+  useEffect(() => {
+    function onInvite() {
+      if (location.hash.startsWith("#group=")) {
+        setLink(location.hash.slice(7));
+        setPanel("group");
+      }
+    }
+    window.addEventListener("hashchange", onInvite);
+    return () => window.removeEventListener("hashchange", onInvite);
+  }, []);
+  function closeGroup() {
+    if (link)
+      history.replaceState(null, "", location.pathname + location.search);
+    setLink("");
+    setPanel("");
+    request("me").then(setState).catch(report);
+  }
   useEffect(() => {
     if (!watching) return;
     const sources = watching
@@ -328,6 +397,11 @@ function App() {
     try {
       await streamChat(message, (event) => {
         if (event.type === "tool") turn.calls.push(event);
+        if (event.type === "thinking") turn.thinking = event.model;
+        if (event.type === "model") {
+          turn.model = event;
+          turn.thinking = null;
+        }
         if (event.type === "text") turn.text += event.text;
         if (event.type === "done") {
           setState(event.state);
@@ -456,7 +530,25 @@ function App() {
               <SquarePen size={16} />
               New chat
             </button>
+            <button
+              className="soft group-button"
+              onClick={() => open("group")}
+              disabled={busy || !ready}
+            >
+              <UsersRound size={17} />
+              {state.group ? "Sharing cart" : "Group order"}
+            </button>
             <div className="grow" />
+            <button
+              className="soft weather-button"
+              aria-label="Weather picks"
+              title="Suggest food for the weather"
+              disabled={busy}
+              onClick={() => send("Suggest food for today's weather")}
+            >
+              <CloudSun size={18} />
+              <span>Weather picks</span>
+            </button>
             <button
               className="icon sound"
               title={sound ? "Mute voice replies" : "Read replies aloud"}
@@ -551,8 +643,31 @@ function App() {
           close={() => setMobile(false)}
         />
       </main>
-      {panel && (
-        <Dialog key={panel} {...{ panel, setPanel, state, done, send, busy }} />
+      {panel === "group" ? (
+        <Group
+          {...{ state, setState, link }}
+          close={closeGroup}
+          preferences={() => setPanel("preferences")}
+          review={() => {
+            setLink("");
+            if (link) history.replaceState(null, "", location.pathname);
+            send("Review cart");
+          }}
+        />
+      ) : (
+        panel && (
+          <Dialog
+            key={panel}
+            {...{
+              panel,
+              setPanel: (next) => setPanel(!next && link ? "group" : next),
+              state,
+              done,
+              send,
+              busy,
+            }}
+          />
+        )
       )}
     </div>
   );

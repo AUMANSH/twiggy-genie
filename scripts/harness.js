@@ -64,7 +64,11 @@ export function api(url) {
     const events = await request("chat", { message }, token);
     const last = events.at(-1);
     assert.equal(last.type, "done", JSON.stringify(last));
-    return { ...last, calls: events.filter((e) => e.type === "tool") };
+    return {
+      ...last,
+      calls: events.filter((e) => e.type === "tool"),
+      models: events.filter((e) => e.type === "model"),
+    };
   }
   const token = async (profile) => (await request("eval/token", profile)).token;
   return { request, turn, token, retryCount: () => readRetries };

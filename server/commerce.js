@@ -148,6 +148,9 @@ export function invalidate(u) {
   u.preview = null;
   u.pending = null;
 }
+export function activeGroup(u) {
+  return u.group?.until > Date.now() ? u.group : null;
+}
 export function profileUpdate(u, changes) {
   const p = { ...u.profile, ...changes };
   if (changes.city && changes.city !== u.profile.city && !("lat" in changes)) {
@@ -165,6 +168,7 @@ export function profileUpdate(u, changes) {
     u.lines = [];
   }
   u.profile = profile;
+  u.group = null;
   invalidate(u);
   u.context = {};
 }
@@ -192,9 +196,20 @@ export function edit(u, args) {
     line.quantity = operation === "set" ? quantity : line.quantity + quantity;
   } else lines.push({ id: dish_id, quantity });
   const result = cart(u, lines);
+  const group = activeGroup(u);
+  if (group && result.items.length) {
+    check(
+      result.restaurant_id === group.restaurant_id,
+      "Your group is ordering from one restaurant. End sharing to change it.",
+      "GROUP_RESTAURANT",
+    );
+  }
   u.lines = lines;
   invalidate(u);
-  if (!lines.length) u.context = {};
+  if (!lines.length) {
+    u.context = {};
+    u.group = null;
+  }
   return result;
 }
 function snapshot(u, c) {
@@ -251,6 +266,7 @@ function place(u, { confirmation_id }) {
     city: u.profile.city,
   };
   u.orders.unshift(order);
+  u.group = null;
   u.lines = [];
   invalidate(u);
   u.context = {};
@@ -287,7 +303,15 @@ export const tools = {
       ),
       message: str,
     }),
-    (u, a) => search(u.profile, a),
+    (u, a) => {
+      const group = activeGroup(u);
+      const results = search(u.profile, group ? { ...a, limit: 20 } : a);
+      if (group)
+        results.restaurants = results.restaurants.filter(
+          (r) => r.id === group.restaurant_id,
+        );
+      return results;
+    },
   ),
   get_menu: define(
     "Read a restaurant menu filtered for your diet, allergens and budget. Only open restaurants in your city can deliver.",

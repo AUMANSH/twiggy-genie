@@ -65,7 +65,7 @@ export async function save({ key, user, version }) {
         contentType: "application/octet-stream",
         addRandomSuffix: false,
         ...(version ? { allowOverwrite: true, ifMatch: version } : {}),
-        ...(!user.email ? { ttlDays: 30 } : {}),
+        ...(!user.email ? { ttlDays: user.kind === "invite" ? 1 : 30 } : {}),
       });
     } catch (e) {
       if (
@@ -87,6 +87,16 @@ export async function save({ key, user, version }) {
           .run(key, data);
     if (!result.changes) throw changed();
   }
+}
+// The public capability never contains the owner's storage key or bearer token.
+export async function inviteOwner(code, ownerKey) {
+  const key = hash("invite:" + code);
+  if (ownerKey) {
+    await save({ key, user: { kind: "invite", ownerKey } });
+    return;
+  }
+  const index = await read(key);
+  if (index?.user.kind === "invite") return read(index.user.ownerKey);
 }
 const credentials = z.object({
   email: z.email().max(254).toLowerCase(),
@@ -172,7 +182,7 @@ export async function authenticate(req, onlyBearer = false) {
     ctx = await read(key);
   const digest = hash(secret);
   if (
-    !ctx?.user.sessions.some(
+    !ctx?.user.sessions?.some(
       (s) =>
         s.until > Date.now() &&
         (onlyBearer || !s.mcp) &&
