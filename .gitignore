@@ -1,0 +1,16 @@
+node_modules/
+.env*
+!.env.example
+.vercel/
+dist/
+*.log
+*.zip
+.data/
+.local/
+*.db*
+test-results/
+playwright-report/
+.DS_Store
+
+.vercel
+.env*

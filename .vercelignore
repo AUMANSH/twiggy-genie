@@ -1,0 +1,11 @@
+.data
+*.zip
+.env*
+.local
+*.db*
+test-results
+scripts
+test
+*.log
+data/*.csv
+data/intents.json
