@@ -17,16 +17,33 @@ export async function start(url) {
   };
 }
 export function api(url) {
+  let readRetries = 0;
   async function request(path, body, token, method, expected = 200) {
-    const res = await fetch(url + "/api/" + path, {
+    const options = {
       method: method ?? (body ? "POST" : "GET"),
       headers: {
         "Content-Type": "application/json",
         ...(token ? { Authorization: "Bearer " + token } : {}),
       },
       body: body ? JSON.stringify(body) : undefined,
-    });
-    const raw = await res.text();
+    };
+    let res, raw;
+    // A dropped connection on the verification read is safe to repeat.
+    // Never replay chat, confirmation or another mutation implicitly.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        res = await fetch(url + "/api/" + path, options);
+        raw = await res.text();
+        break;
+      } catch (error) {
+        if (options.method !== "GET" || attempt > 0) {
+          throw new Error(
+            path + " " + error.message + " " + (error.cause?.code ?? ""),
+          );
+        }
+        readRetries++;
+      }
+    }
     assert.equal(
       res.status,
       expected,
@@ -50,5 +67,5 @@ export function api(url) {
     return { ...last, calls: events.filter((e) => e.type === "tool") };
   }
   const token = async (profile) => (await request("eval/token", profile)).token;
-  return { request, turn, token };
+  return { request, turn, token, retryCount: () => readRetries };
 }

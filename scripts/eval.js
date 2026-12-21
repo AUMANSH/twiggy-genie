@@ -4,7 +4,7 @@ import dishes from "../data/dishes.json" with { type: "json" };
 import restaurants from "../data/restaurants.json" with { type: "json" };
 import { writeFileSync, mkdirSync } from "node:fs";
 const server = await start(process.argv[2]);
-const { turn, token, request } = api(server.url);
+const { turn, token, request, retryCount } = api(server.url);
 const results = [];
 function violations(state, p, e) {
   const issues = [];
@@ -151,6 +151,7 @@ const summary = {
   mean_tool_calls: mean("calls"),
   mean_ms: mean("ms"),
   mean_model_cost_usd: mean("cost_usd"),
+  verification_read_retries: retryCount(),
   failed: results.filter((r) => !r.success).map((r) => r.id),
 };
 console.log(summary);
